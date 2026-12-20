@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>开关 · 状态解释型动效</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --text: #e8eef6;
+    --muted: #7b8694;
+    --line: rgba(255, 255, 255, .07);
+    --ease-main: cubic-bezier(.22, 1, .36, 1);   /* 主运动：自然到位，不过冲 */
+    --ease-follow: cubic-bezier(.4, 0, .2, 1);   /* 跟随：低幅度、晚半拍 */
+  }
+
+  body {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 40px 20px;
+    background:
+      radial-gradient(1200px 600px at 50% -15%, #1a212c 0%, #0b0e13 62%),
+      #0b0e13;
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI",
+                 "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .card {
+    width: min(680px, 100%);
+    padding: 40px;
+    border-radius: 24px;
+    border: 1px solid rgba(255, 255, 255, .07);
+    background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.015));
+    box-shadow: 0 40px 90px -40px rgba(0, 0, 0, .9);
+  }
+
+  .head { margin-bottom: 30px; }
+  .head h1 { font-size: 20px; font-weight: 600; letter-spacing: .03em; }
+  .head p { margin-top: 6px; font-size: 13px; color: var(--muted); }
+
+  .hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 26px 28px;
+    border-radius: 18px;
+    background: rgba(0, 0, 0, .26);
+    border: 1px solid rgba(255, 255, 255, .05);
+    margin-bottom: 10px;
+  }
+  .hero__title { font-size: 14px; font-weight: 500; }
+  .hero__desc { margin-top: 5px; font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+  .rows { list-style: none; }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 18px 4px;
+    border-bottom: 1px solid var(--line);
+  }
+  .row:last-child { border-bottom: 0; }
+  .row__title { font-size: 14px; }
+  .row__desc { margin-top: 4px; font-size: 12px; color: var(--muted); }
+
+  /* ============================================================
+     开关：一个主运动 + 一组跟随反馈
+     ============================================================ */
+  .sw {
+    --w: 64px;
+    --h: 36px;
+    --pad: 4px;
+    --thumb: calc(var(--h) - var(--pad) * 2);
+    --travel: calc(var(--w) - var(--h));
+
+    --tx: 0px;                    /* 主运动：拇指位移 */
+    --dur-open: 260ms;            /* 打开：干脆 */
+    --dur-close: 420ms;           /* 关闭：慢半拍，小幽默 */
+    --follow-delay: 140ms;        /* 跟随反馈晚于主运动 */
+
+    --track: #2a313c;
+    --track-on: #22c55e;
+    --glow: rgba(34, 197, 94, .42);
+
+    position: relative;
+    display: inline-block;
+    width: var(--w);
+    height: var(--h);
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    vertical-align: middle;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+    outline: none;
+  }
+
+  .sw[aria-checked="true"] { --tx: var(--travel); }
+
+  .sw--hero { --w: 84px; --h: 46px; --pad: 5px; }
+
+  /* ---------- 轨道：颜色与阴影只做跟随，不做位移/弹跳 ---------- */
+  .sw__track {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: var(--track);
+    overflow: hidden;
+    box-shadow:
+      inset 0 1px 3px rgba(0, 0, 0, .55),
+      inset 0 0 0 1px rgba(255, 255, 255, .05);
+    transition:
+      background-color 180ms var(--ease-follow) var(--follow-delay),
+      box-shadow 180ms var(--ease-follow) var(--follow-delay);
+  }
+
+  .sw[aria-checked="true"] .sw__track {
+    background: var(--track-on);
+    box-shadow:
+      inset 0 1px 3px rgba(0, 0, 0, .28),
+      inset 0 0 0 1px rgba(255, 255, 255, .1),
+      0 0 14px -4px var(--glow);
+  }
+
+  /* ---------- 拇指：唯一主运动 ---------- */
+  .sw__thumb {
+    position: absolute;
+    top: var(--pad);
+    left: var(--pad);
+    width: var(--thumb);
+    height: var(--thumb);
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+
+    background: linear-gradient(180deg, #ffffff, #e7ecf2);
+    box-shadow:
+      0 2px 5px rgba(0, 0, 0, .35),
+      0 1px 1px rgba(0, 0, 0, .25),
+      inset 0 1px 0 rgba(255, 255, 255, .85);
+
+    transform: translateX(var(--tx));
+    scale: 1;
+    transition:
+      transform var(--dur-close) var(--ease-main),
+      scale 120ms var(--ease-follow);
+    will-change: transform;
+  }
+
+  .sw[aria-checked="true"] .sw__thumb {
+    transition-duration: var(--dur-open), 120ms;
+  }
+
+  /* 触发确认：按下时被挤扁一点；短促、小幅度、不改变位置 */
+  .sw.is-pressed .sw__thumb {
+    scale: 1.08 1;
+  }
+
+  /* ---------- 焦点环 ---------- */
+  .sw::after {
+    content: "";
+    position: absolute;
+    inset: -4px;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    pointer-events: none;
+    opacity: 0;
+    transform: scale(.94);
+    transition: opacity 180ms ease, transform 220ms var(--ease-follow);
+  }
+
+  .sw:focus-visible::after {
+    border-color: rgba(255, 255, 255, .38);
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  /* ---------- 图标：跟随主运动，晚半拍，幅度小 ---------- */
+  .sw__icon {
+    position: relative;
+    width: 14px;
+    height: 14px;
+    display: grid;
+    place-items: center;
+  }
+
+  .sw__icon svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    color: #333b46;
+    transform-origin: center;
+    transition:
+      opacity 160ms var(--ease-follow) var(--follow-delay),
+      transform 220ms var(--ease-follow) var(--follow-delay);
+  }
+
+  .sw__icon .ico-off { opacity: 1; transform: translateY(0) scale(1); }
+  .sw__icon .ico-on  { opacity: 0; transform: translateY(0) scale(.6); }
+
+  .sw[aria-checked="true"] .sw__icon .ico-off {
+    opacity: 0;
+    transform: translateY(0) scale(.6);
+  }
+  .sw[aria-checked="true"] .sw__icon .ico-on {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  /* ---------- 语义变体：只改跟随反馈的幅度/颜色，不新增主运动 ---------- */
+  .sw--mute   { --track-on: #f59e0b; --glow: rgba(245, 158, 11, .42); }
+  .sw--night  { --track-on: #6366f1; --glow: rgba(99, 102, 241, .45); }
+  .sw--notify { --track-on: #3b82f6; --glow: rgba(59, 130, 246, .42); }
+
+  /* 夜间：月亮只做 6px 微移，作为图标跟随，不抢拇指位移 */
+  .sw--night .sw__icon .ico-on {
+    transform: translateY(6px) scale(.6);
+  }
+  .sw--night[aria-checked="true"] .sw__icon .ico-on {
+    transform: translateY(0) scale(1);
+  }
+  .sw--night[aria-checked="true"] .sw__icon .ico-off {
+    transform: translateY(-6px) scale(.6);
+  }
+
+  /* 静音：图标小角度旋转，仍是跟随 */
+  .sw--mute .sw__icon .ico-on {
+    transform: rotate(-18deg) scale(.6);
+  }
+  .sw--mute[aria-checked="true"] .sw__icon .ico-on {
+    transform: rotate(0deg) scale(1);
+  }
+  .sw--mute[aria-checked="true"] .sw__icon .ico-off {
+    transform: rotate(18deg) scale(.6);
+  }
+
+  /* 通知：不再摇铃。摇铃会成为第二个运动，抢主运动 */
+  /* 只保留实心/线框图标的跟随切换 */
+
+  @media (hover: hover) {
+    .sw:hover .sw__track { filter: brightness(1.08); }
+  }
+
+  .foot {
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--muted);
+  }
+
+  /* 减少动态效果：保留状态结果，移除过程 */
+  @media (prefers-reduced-motion: reduce) {
+    .sw__thumb,
+    .sw__track,
+    .sw__icon svg,
+    .sw::after {
+      transition-duration: 1ms !important;
+      transition-delay: 0ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <header class="head">
+    <h1>开关</h1>
+    <p>先有触发，再有因果；一个局部，只动一下。</p>
+  </header>
+
+  <section class="hero">
+    <div>
+      <div class="hero__title">主控</div>
+      <div class="hero__desc">按下时先被挤一下，松开后拇指滑到位。</div>
+    </div>
+    <button class="sw sw--hero" type="button" role="switch" aria-checked="false" aria-label="主控开关">
+      <span class="sw__track"></span>
+      <span class="sw__thumb"></span>
+    </button>
+  </section>
+
+  <ul class="rows">
+    <li class="row">
+      <div>
+        <div class="row__title">静音</div>
+        <div class="row__desc">世界安静下来</div>
+      </div>
+      <button class="sw sw--mute" type="button" role="switch" aria-checked="false" aria-label="静音">
+        <span class="sw__track"></span>
+        <span class="sw__thumb">
+          <span class="sw__icon">
+            <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 5 6 9H3v6h3l5 4V5z"/>
+              <path d="M15.5 8.5a5 5 0 0 1 0 7"/>
+              <path d="M18.6 5.4a9 9 0 0 1 0 13.2"/>
+            </svg>
+            <svg class="ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 5 6 9H3v6h3l5 4V5z"/>
+              <path d="M22 9l-6 6M16 9l6 6"/>
+            </svg>
+          </span>
+        </span>
+      </button>
+    </li>
+
+    <li class="row">
+      <div>
+        <div class="row__title">夜间模式</div>
+        <div class="row__desc">月亮会升起来</div>
+      </div>
+      <button class="sw sw--night" type="button" role="switch" aria-checked="false" aria-label="夜间模式">
+        <span class="sw__track"></span>
+        <span class="sw__thumb">
+          <span class="sw__icon">
+            <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2.6v2M12 19.4v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.6 12h2M19.4 12h2M4.6 19.4L6 18M18 6l1.4-1.4"/>
+            </svg>
+            <svg class="ico-on" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </span>
+        </span>
+      </button>
+    </li>
+
+    <li class="row">
+      <div>
+        <div class="row__title">通知</div>
+        <div class="row__desc">打开后铃铛变实心，不额外摇摆</div>
+      </div>
+      <button class="sw sw--notify" type="button" role="switch" aria-checked="false" aria-label="通知">
+        <span class="sw__track"></span>
+        <span class="sw__thumb">
+          <span class="sw__icon">
+            <svg class="ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
+            </svg>
+            <svg class="ico-on" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9z"/>
+              <path d="M13.7 21a2 2 0 0 1-3.4 0" fill="none" stroke="currentColor"
+                    stroke-width="2.2" stroke-linecap="round"/>
+            </svg>
+          </span>
+        </span>
+      </button>
+    </li>
+  </ul>
+
+  <footer class="foot">
+    小注：关掉它，比打开它慢一点点。放下总比拿起慢。
+  </footer>
+</div>
+
+<script>
+  document.querySelectorAll('.sw').forEach((sw) => {
+    const press = () => sw.classList.add('is-pressed');
+    const release = () => sw.classList.remove('is-pressed');
+
+    sw.addEventListener('pointerdown', press);
+    sw.addEventListener('pointerup', release);
+    sw.addEventListener('pointercancel', release);
+    sw.addEventListener('pointerleave', release);
+    sw.addEventListener('blur', release);
+
+    sw.addEventListener('click', () => {
+      const next = sw.getAttribute('aria-checked') !== 'true';
+      sw.setAttribute('aria-checked', String(next));
+      if (navigator.vibrate) navigator.vibrate(6);
+    });
+  });
+</script>
+</body>
+</html>
