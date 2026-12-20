@@ -1,1 +1,650 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>动效开关 · Toggle</title>
+<style>
+  /* ============================================================
+     1. 动效 Token —— 全页共用的一套节奏与缓动
+     ============================================================ */
+  :root {
+    /* 时长：轻量操作点到为止，关键变化才有存在感 */
+    --dur-micro: 130ms;   /* 按压、微反馈 */
+    --dur-base: 200ms;    /* 文字、颜色交叉 */
+    --dur-state: 280ms;   /* 状态位移、填充展开 */
+    --dur-emphasis: 620ms;/* 脉冲、图标情绪 */
 
+    /* 缓动：位移带惯性，落位微过冲，其余平稳 */
+    --ease-standard: cubic-bezier(.2, .8, .25, 1);
+    --ease-glide:    cubic-bezier(.32, .72, 0, 1);
+    --ease-settle:   cubic-bezier(.34, 1.3, .5, 1);
+
+    /* 色彩 */
+    --c-bg: #eef1f6;
+    --c-surface: #ffffff;
+    --c-ink: #0f172a;
+    --c-ink-2: #64748b;
+    --c-line: #e8ecf3;
+    --c-track-off: #cbd5e1;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    display: grid;
+    place-items: center;
+    padding: 40px 20px;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    color: var(--c-ink);
+    background:
+      radial-gradient(120% 120% at 50% -10%, #fbfcfe 0%, #e9edf4 55%, #e2e7f0 100%);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* ============================================================
+     2. 面板骨架
+     ============================================================ */
+  .panel {
+    width: min(470px, 100%);
+    padding: 8px;
+    background: var(--c-surface);
+    border-radius: 22px;
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, .05),
+      0 14px 36px -14px rgba(15, 23, 42, .20),
+      0 0 0 1px rgba(15, 23, 42, .045);
+    animation: panel-in 520ms var(--ease-standard) both;
+  }
+
+  @keyframes panel-in {
+    from { opacity: 0; transform: translateY(10px) scale(.99); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  .panel-head { padding: 18px 16px 12px; }
+
+  .panel-head h1 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 640;
+    letter-spacing: -.01em;
+  }
+
+  .panel-head p {
+    margin: 5px 0 0;
+    font-size: 13px;
+    color: var(--c-ink-2);
+    letter-spacing: -.005em;
+  }
+
+  /* ============================================================
+     3. 行 —— 每一行是一个独立的小舞台
+     ============================================================ */
+  .rows { list-style: none; margin: 0; padding: 0; }
+
+  .row {
+    --accent: #64748b;
+    --accent-soft: #eef2f6;
+
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 13px 16px;
+    border-radius: 14px;
+    animation: row-in 480ms var(--ease-standard) both;
+    transition: background-color var(--dur-base) var(--ease-standard);
+  }
+
+  .row:nth-child(1) { animation-delay: 70ms;  }
+  .row:nth-child(2) { animation-delay: 120ms; }
+  .row:nth-child(3) { animation-delay: 170ms; }
+  .row:nth-child(4) { animation-delay: 220ms; }
+  .row:nth-child(5) { animation-delay: 270ms; }
+
+  @keyframes row-in {
+    from { opacity: 0; transform: translateY(7px); }
+    to   { opacity: 1; transform: none; }
+  }
+
+  .row:hover { background: #f8fafc; }
+
+  /* 分隔线用伪元素，避免和圆角/悬停背景打架 */
+  .row + .row::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 16px; right: 16px;
+    height: 1px;
+    background: var(--c-line);
+    transition: opacity var(--dur-base) var(--ease-standard);
+  }
+  .row:hover + .row::before,
+  .row:hover::before { opacity: .35; }
+
+  /* 图标 ------------------------------------------------ */
+  .icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 38px; height: 38px;
+    border-radius: 11px;
+    background: #f1f5f9;
+    color: #94a3b8;
+    transition:
+      color var(--dur-state) var(--ease-standard),
+      background-color var(--dur-state) var(--ease-standard);
+  }
+  .icon svg { width: 19px; height: 19px; display: block; }
+
+  .row[data-on="true"] .icon {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  /* 文字 ------------------------------------------------ */
+  .row-text { flex: 1 1 auto; min-width: 0; }
+
+  .row-title {
+    font-size: 14.5px;
+    font-weight: 580;
+    letter-spacing: -.008em;
+  }
+
+  .row-desc {
+    position: relative;
+    height: 18px;
+    margin-top: 1px;
+    font-size: 12.5px;
+    line-height: 18px;
+    color: var(--c-ink-2);
+  }
+
+  .row-desc span {
+    position: absolute;
+    left: 0; top: 0;
+    white-space: nowrap;
+    transition:
+      opacity var(--dur-base) var(--ease-standard),
+      transform var(--dur-base) var(--ease-standard);
+  }
+
+  /* 默认（关）：off 文案在位，on 文案在下方候场 */
+  .desc-on  { opacity: 0; transform: translateY(7px); }
+  .desc-off { opacity: 1; transform: translateY(0); }
+
+  .row[data-on="true"] .desc-on  { opacity: 1; transform: translateY(0); }
+  .row[data-on="true"] .desc-off { opacity: 0; transform: translateY(-7px); }
+
+  /* ============================================================
+     4. 开关本体
+     ============================================================ */
+  .switch {
+    --w: 56px;
+    --h: 32px;
+    --pad: 3px;
+    --knob: calc(var(--h) - var(--pad) * 2);
+    --travel: calc(var(--w) - var(--knob) - var(--pad) * 2);
+
+    position: relative;
+    flex: none;
+    width: var(--w);
+    height: var(--h);
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .switch--master { --w: 62px; --h: 34px; }
+
+  /* 轨道 ------------------------------------------------ */
+  .track {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--c-track-off);
+    box-shadow:
+      inset 0 1px 2px rgba(15, 23, 42, .18),
+      inset 0 0 0 1px rgba(15, 23, 42, .04);
+    transition:
+      background-color var(--dur-state) var(--ease-standard),
+      box-shadow var(--dur-micro) var(--ease-standard);
+  }
+
+  .switch[data-press="true"] .track,
+  .switch:active .track {
+    box-shadow:
+      inset 0 1px 4px rgba(15, 23, 42, .26),
+      inset 0 0 0 1px rgba(15, 23, 42, .05);
+  }
+
+  /* 填充层：用 clip-path 从滑块那一侧「推开」颜色 */
+  .fill {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background:
+      linear-gradient(180deg, rgba(255, 255, 255, .20), rgba(255, 255, 255, 0) 58%),
+      var(--accent);
+    clip-path: inset(0 100% 0 0 round 999px);
+    transition: clip-path var(--dur-state) var(--ease-glide);
+  }
+
+  .switch[aria-checked="true"] .fill {
+    clip-path: inset(0 0 0 0 round 999px);
+  }
+
+  /* 滑块 ------------------------------------------------ */
+  .knob {
+    position: absolute;
+    top: var(--pad);
+    left: var(--pad);
+    width: var(--knob);
+    height: var(--knob);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, .22),
+      0 2px 6px -1px rgba(15, 23, 42, .14);
+    translate: 0 0;
+    scale: 1 1;
+    transform-origin: center;
+    will-change: translate, scale;
+    transition:
+      translate var(--dur-state) var(--ease-glide),
+      scale 150ms var(--ease-standard),
+      box-shadow var(--dur-base) var(--ease-standard);
+  }
+
+  .switch[aria-checked="true"] .knob { translate: var(--travel) 0; }
+
+  /* 按压：滑块被「捏」一下，横向鼓起、纵向压低 */
+  .switch[data-press="true"] .knob,
+  .switch:active .knob {
+    scale: 1.16 .94;
+    box-shadow:
+      0 1px 2px rgba(15, 23, 42, .24),
+      0 3px 8px -2px rgba(15, 23, 42, .18);
+  }
+
+  /* 光环：状态切换时扩散一圈，能量被「注入 / 抽走」 */
+  .pulse {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .switch[aria-checked="true"]  { --pulse-color: var(--accent); }
+  .switch[aria-checked="false"] { --pulse-color: #94a3b8; }
+
+  .switch.is-pulsing .pulse {
+    animation: pulse-out var(--dur-emphasis) var(--ease-standard);
+  }
+
+  @keyframes pulse-out {
+    0%   { box-shadow: 0 0 0 0 var(--pulse-color);   opacity: .55; }
+    100% { box-shadow: 0 0 0 16px var(--pulse-color); opacity: 0; }
+  }
+
+  /* 焦点 ------------------------------------------------ */
+  .switch:focus-visible { outline: none; }
+  .switch:focus-visible .track {
+    box-shadow:
+      inset 0 1px 2px rgba(15, 23, 42, .18),
+      0 0 0 3px rgba(148, 163, 184, .35);
+  }
+
+  /* ============================================================
+     5. 图标的专属小情绪（每个都不一样）
+     ============================================================ */
+
+  /* 铃铛：被「叮」了一下，衰减摆动 */
+  .row[data-on="true"] .icon--bell svg {
+    transform-origin: 50% 16%;
+    animation: bell-ring 620ms var(--ease-standard);
+  }
+  @keyframes bell-ring {
+    0%, 100% { transform: rotate(0deg); }
+    14%      { transform: rotate(12deg); }
+    32%      { transform: rotate(-9deg); }
+    52%      { transform: rotate(5.5deg); }
+    72%      { transform: rotate(-2.5deg); }
+    88%      { transform: rotate(1deg); }
+  }
+
+  /* 月亮：轻轻浮起来、歪一下头，像松了口气 */
+  .row[data-on="true"] .icon--moon svg {
+    animation: moon-rise 560ms var(--ease-settle);
+  }
+  @keyframes moon-rise {
+    0%   { transform: translateY(0) rotate(0deg); }
+    45%  { transform: translateY(-2.5px) rotate(-16deg); }
+    100% { transform: translateY(0) rotate(0deg); }
+  }
+
+  /* 刷新：转满一圈，表示「已经自动跑过一轮了」 */
+  .row[data-on="true"] .icon--refresh svg {
+    animation: refresh-spin 620ms var(--ease-standard);
+  }
+  @keyframes refresh-spin {
+    from { transform: rotate(0deg); }
+    to   { transform: rotate(360deg); }
+  }
+
+  /* 对比度：像被戳了一下，微微前倾再站直 */
+  .row[data-on="true"] .icon--contrast svg {
+    animation: contrast-pop 480ms var(--ease-settle);
+  }
+  @keyframes contrast-pop {
+    0%   { transform: scale(1) rotate(0deg); }
+    42%  { transform: scale(1.14) rotate(-9deg); }
+    100% { transform: scale(1) rotate(0deg); }
+  }
+
+  /* ============================================================
+     6. 彩蛋：连点太快，开关会抗议
+     ============================================================ */
+  .switch.is-shaking {
+    animation: switch-shake 380ms var(--ease-standard);
+  }
+  @keyframes switch-shake {
+    0%, 100% { translate: 0 0; }
+    20%      { translate: -3px 0; }
+    40%      { translate: 3px 0; }
+    60%      { translate: -2px 0; }
+    80%      { translate: 1.5px 0; }
+  }
+
+  .quip {
+    position: absolute;
+    right: 16px;
+    bottom: calc(100% - 2px);
+    z-index: 5;
+    padding: 5px 10px;
+    border-radius: 9px;
+    background: #0f172a;
+    color: #fff;
+    font-size: 11.5px;
+    letter-spacing: -.005em;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(5px) scale(.94);
+    transform-origin: right bottom;
+    transition:
+      opacity 180ms var(--ease-standard),
+      transform 260ms var(--ease-settle);
+  }
+  .quip.show { opacity: 1; transform: translateY(0) scale(1); }
+
+  /* ============================================================
+     7. 总控行的低调处理
+     ============================================================ */
+  .row--master .row-title {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--c-ink-2);
+  }
+
+  /* ============================================================
+     8. 减少动效偏好
+     ============================================================ */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: .01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+<main class="panel">
+  <header class="panel-head">
+    <h1>通知偏好</h1>
+    <p>每个开关都有自己的脾气，轻点试试</p>
+  </header>
+
+  <ul class="rows">
+    <!-- 通知提醒 -->
+    <li class="row" data-on="false" style="--accent:#14b8a6; --accent-soft:#e3f6f2;">
+      <span class="icon icon--bell">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>
+          <path d="M13.7 21a2 2 0 0 1-3.4 0"/>
+        </svg>
+      </span>
+      <div class="row-text">
+        <div class="row-title">通知提醒</div>
+        <div class="row-desc">
+          <span class="desc-off">已静音，不会打扰你</span>
+          <span class="desc-on">新消息会立刻提醒你</span>
+        </div>
+      </div>
+      <button class="switch" role="switch" aria-checked="false" aria-label="通知提醒">
+        <span class="track"><span class="fill"></span></span>
+        <span class="knob"></span>
+        <span class="pulse"></span>
+      </button>
+    </li>
+
+    <!-- 勿扰模式 -->
+    <li class="row" data-on="false" style="--accent:#6366f1; --accent-soft:#ecebfe;">
+      <span class="icon icon--moon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+        </svg>
+      </span>
+      <div class="row-text">
+        <div class="row-title">勿扰模式</div>
+        <div class="row-desc">
+          <span class="desc-off">随时都可以找到你</span>
+          <span class="desc-on">晚间 22:00 后自动安静</span>
+        </div>
+      </div>
+      <button class="switch" role="switch" aria-checked="false" aria-label="勿扰模式">
+        <span class="track"><span class="fill"></span></span>
+        <span class="knob"></span>
+        <span class="pulse"></span>
+      </button>
+    </li>
+
+    <!-- 自动更新 -->
+    <li class="row" data-on="false" style="--accent:#3b82f6; --accent-soft:#e6efff;">
+      <span class="icon icon--refresh">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+          <path d="M21 3.5V9h-5.5"/>
+        </svg>
+      </span>
+      <div class="row-text">
+        <div class="row-title">自动更新</div>
+        <div class="row-desc">
+          <span class="desc-off">由你手动决定何时更新</span>
+          <span class="desc-on">有新版本时自动装好</span>
+        </div>
+      </div>
+      <button class="switch" role="switch" aria-checked="false" aria-label="自动更新">
+        <span class="track"><span class="fill"></span></span>
+        <span class="knob"></span>
+        <span class="pulse"></span>
+      </button>
+    </li>
+
+    <!-- 高对比度 -->
+    <li class="row" data-on="false" style="--accent:#e08a00; --accent-soft:#fdf0dc;">
+      <span class="icon icon--contrast">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+             stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9"/>
+          <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/>
+        </svg>
+      </span>
+      <div class="row-text">
+        <div class="row-title">高对比度</div>
+        <div class="row-desc">
+          <span class="desc-off">使用标准配色方案</span>
+          <span class="desc-on">文字与背景的对比更强</span>
+        </div>
+      </div>
+      <button class="switch" role="switch" aria-checked="false" aria-label="高对比度">
+        <span class="track"><span class="fill"></span></span>
+        <span class="knob"></span>
+        <span class="pulse"></span>
+      </button>
+    </li>
+
+    <!-- 总控：联动下方全部开关 -->
+    <li class="row row--master" data-on="false" style="--accent:#475569; --accent-soft:#e8edf4;">
+      <div class="row-text">
+        <div class="row-title">一键开启全部</div>
+      </div>
+      <button class="switch switch--master" role="switch" aria-checked="false" aria-label="一键开启全部">
+        <span class="track"><span class="fill"></span></span>
+        <span class="knob"></span>
+        <span class="pulse"></span>
+      </button>
+    </li>
+  </ul>
+</main>
+
+<script>
+  const allSwitches = Array.from(document.querySelectorAll('.switch'));
+  const masterSwitch = document.querySelector('.switch--master');
+  const itemSwitches = allSwitches.filter(s => s !== masterSwitch);
+
+  /* ---------- 状态切换 ---------- */
+  function setSwitch(sw, on) {
+    const cur = sw.getAttribute('aria-checked') === 'true';
+    if (cur === on) return false;
+
+    sw.setAttribute('aria-checked', on ? 'true' : 'false');
+
+    const row = sw.closest('.row');
+    if (row) row.dataset.on = on ? 'true' : 'false';
+
+    pulse(sw);
+    return true;
+  }
+
+  /* 光环重播：移除 → 强制回流 → 添加，避免动画被跳过 */
+  function pulse(sw) {
+    sw.classList.remove('is-pulsing');
+    void sw.offsetWidth;
+    sw.classList.add('is-pulsing');
+  }
+
+  /* 子项全开时，总控自动跟上（不闪脉冲，保持克制） */
+  function syncMaster() {
+    const allOn = itemSwitches.every(s => s.getAttribute('aria-checked') === 'true');
+    const cur = masterSwitch.getAttribute('aria-checked') === 'true';
+    if (cur === allOn) return;
+
+    masterSwitch.setAttribute('aria-checked', allOn ? 'true' : 'false');
+    const row = masterSwitch.closest('.row');
+    if (row) row.dataset.on = allOn ? 'true' : 'false';
+  }
+
+  /* ---------- 连点彩蛋 ---------- */
+  const tapLog = new WeakMap();
+  const QUIPS = [
+    '手速不错～',
+    '慢一点，开关要晕了',
+    '你很急吗',
+    '我记住你了',
+    '悠着点儿'
+  ];
+
+  function trackTaps(sw) {
+    const now = performance.now();
+    let arr = (tapLog.get(sw) || []).filter(t => now - t < 1100);
+    arr.push(now);
+
+    if (arr.length >= 5) {
+      arr = [];
+      quip(sw);
+    }
+    tapLog.set(sw, arr);
+  }
+
+  function quip(sw) {
+    const row = sw.closest('.row');
+    if (!row) return;
+
+    let q = row.querySelector('.quip');
+    if (!q) {
+      q = document.createElement('span');
+      q.className = 'quip';
+      row.appendChild(q);
+    }
+    q.textContent = QUIPS[Math.floor(Math.random() * QUIPS.length)];
+
+    q.classList.remove('show');
+    void q.offsetWidth;
+    q.classList.add('show');
+
+    sw.classList.remove('is-shaking');
+    void sw.offsetWidth;
+    sw.classList.add('is-shaking');
+
+    clearTimeout(q._timer);
+    q._timer = setTimeout(() => q.classList.remove('show'), 1700);
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  allSwitches.forEach(sw => {
+    /* 按下：滑块被「捏」一下 */
+    sw.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      sw.dataset.press = 'true';
+    });
+
+    const release = () => { delete sw.dataset.press; };
+    sw.addEventListener('pointerup', release);
+    sw.addEventListener('pointercancel', release);
+    sw.addEventListener('pointerleave', release);
+
+    /* 点击：真正切换 */
+    sw.addEventListener('click', () => {
+      delete sw.dataset.press;
+
+      const next = sw.getAttribute('aria-checked') !== 'true';
+
+      if (sw === masterSwitch) {
+        /* 总控：自己先动，子项依次错峰跟上 —— 这是整套动效的联动核心 */
+        setSwitch(sw, next);
+
+        let step = 0;
+        itemSwitches.forEach(item => {
+          const cur = item.getAttribute('aria-checked') === 'true';
+          if (cur !== next) {
+            const delay = 60 * (++step);
+            setTimeout(() => setSwitch(item, next), delay);
+          }
+        });
+      } else {
+        setSwitch(sw, next);
+        syncMaster();
+      }
+
+      trackTaps(sw);
+    });
+  });
+</script>
+</body>
+</html>
