@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Preference switches — a motion study</title>
+<style>
+  /* ============================================================
+     MOTION SYSTEM
+     Durations scale with visual weight:
+       --dur-1  micro feedback  (hover, tint, press)
+       --dur-2  small state     (text swap, colour, shadow)
+       --dur-3  medium state    (knob travel, fill reveal)
+       --dur-4  settling       (pulse ring, row entrance)
+     ============================================================ */
+  :root {
+    --bg: #eef1f7;
+    --card: #ffffff;
+    --ink: #12161f;
+    --ink-soft: #5d6678;
+    --ink-faint: #98a1b2;
+    --track-off: #dde2ec;
+    --track-on: #2f6df6;
+    --knob: #ffffff;
+
+    --dur-1: 120ms;
+    --dur-2: 180ms;
+    --dur-3: 240ms;
+    --dur-4: 420ms;
+
+    --ease-out: cubic-bezier(.22, 1, .36, 1);
+    --ease-spring: cubic-bezier(.34, 1.4, .5, 1);  /* ~2% overshoot — barely visible, feels alive */
+    --ease-inout: cubic-bezier(.4, 0, .2, 1);
+
+    --travel: 24px;
+  }
+
+  /* Explicit opt-out (demo switch) — higher specificity than the media query,
+     so an explicit choice always wins, but the system preference stays a floor. */
+  :root[data-reduced-motion="true"] {
+    --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; --dur-4: 1ms;
+    --ease-spring: linear;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --dur-1: 1ms; --dur-2: 1ms; --dur-3: 1ms; --dur-4: 1ms;
+      --ease-spring: linear;
+    }
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 56px 20px;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    color: var(--ink);
+    background: radial-gradient(900px 500px at 50% -8%, #ffffff 0%, var(--bg) 60%, #e6eaf3 100%);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page { width: 100%; max-width: 520px; }
+  .page__head { padding: 0 8px 20px; }
+
+  .eyebrow {
+    margin: 0 0 8px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+    color: var(--ink-faint);
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 27px;
+    font-weight: 650;
+    letter-spacing: -.025em;
+    line-height: 1.1;
+  }
+
+  .lede {
+    margin: 8px 0 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--ink-soft);
+  }
+
+  .card {
+    background: var(--card);
+    border-radius: 22px;
+    padding: 6px;
+    box-shadow:
+      0 1px 2px rgba(16, 24, 40, .05),
+      0 22px 44px -22px rgba(16, 24, 40, .3),
+      0 0 0 1px rgba(16, 24, 40, .035);
+  }
+
+  /* ---------- row ---------- */
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 17px 18px;
+    border-radius: 16px;
+    transition: background-color var(--dur-1) var(--ease-inout);
+    animation: row-in var(--dur-4) var(--ease-out) both;
+  }
+
+  .row:nth-child(1) { animation-delay: 60ms; }
+  .row:nth-child(2) { animation-delay: 110ms; }
+  .row:nth-child(3) { animation-delay: 160ms; }
+  .row:nth-child(4) { animation-delay: 210ms; }
+
+  .row:hover { background: #f6f8fc; }
+
+  @keyframes row-in {
+    from { opacity: 0; translate: 0 10px; }
+    to   { opacity: 1; translate: 0 0; }
+  }
+
+  .row__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    cursor: pointer;
+  }
+
+  .row__label {
+    display: block;
+    font-size: 14.5px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+    transition: color var(--dur-2) var(--ease-out);
+  }
+
+  .row__desc {
+    display: grid;
+    margin: 3px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--ink-soft);
+  }
+
+  /* Cross-fading description: the losing line sinks 4px while fading out,
+     the winning line rises into place. Same cell → no layout jump. */
+  .desc {
+    grid-area: 1 / 1;
+    opacity: 1;
+    translate: 0 0;
+    transition:
+      opacity var(--dur-2) var(--ease-out),
+      translate var(--dur-2) var(--ease-out),
+      visibility 0s linear 0s;
+  }
+
+  .row[data-state="on"]  .desc[data-when="off"],
+  .row[data-state="off"] .desc[data-when="on"] {
+    opacity: 0;
+    translate: 0 4px;
+    visibility: hidden;
+    transition:
+      opacity var(--dur-2) var(--ease-out),
+      translate var(--dur-2) var(--ease-out),
+      visibility 0s linear var(--dur-2);
+  }
+
+  /* ---------- switch ---------- */
+  .switch {
+    --pulse: #c2c9d8;
+    --knob-scale: 1;
+    position: relative;
+    flex: 0 0 auto;
+    width: 56px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: var(--track-off);
+    cursor: pointer;
+    user-select: none;
+    touch-action: pan-y;            /* horizontal drag is ours, vertical scroll stays native */
+    -webkit-tap-highlight-color: transparent;
+    transition: background-color var(--dur-2) var(--ease-inout);
+  }
+
+  .switch[aria-checked="true"] { --pulse: var(--track-on); }
+
+  .switch:focus-visible {
+    outline: 2px solid var(--track-on);
+    outline-offset: 3px;
+  }
+
+  .switch:disabled {
+    opacity: .38;
+    cursor: not-allowed;
+  }
+
+  /* The "on" colour is a fill that reveals left→right with the knob.
+     clip-path (not width) → zero layout, GPU-friendly, interpolates cleanly. */
+  .switch__fill {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    border-radius: inherit;
+    background: var(--track-on);
+    clip-path: inset(0 100% 0 0);
+    transition: clip-path var(--dur-3) var(--ease-inout);
+  }
+
+  .switch[aria-checked="true"] .switch__fill {
+    clip-path: inset(0 0 0 0);
+  }
+
+  .switch__knob {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    z-index: 1;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--knob);
+    box-shadow: 0 1px 2px rgba(16, 24, 40, .2), 0 1px 1px rgba(16, 24, 40, .07);
+    translate: 0 0;
+    scale: var(--knob-scale, 1);
+    transition:
+      translate var(--dur-3) var(--ease-spring),
+      scale var(--dur-1) var(--ease-out),
+      box-shadow var(--dur-2) var(--ease-out);
+  }
+
+  .switch[aria-checked="true"] .switch__knob {
+    translate: var(--travel) 0;
+  }
+
+  /* Scale choreography — equal specificity, resolved by source order.
+     hover → 1.04 (a nudge), press/drag → 1.08 (picked up). */
+  .switch:hover:not(:disabled) { --knob-scale: 1.04; }
+
+  .switch.is-dragging,
+  .switch.is-dragging:hover { --knob-scale: 1.08; }
+
+  .switch:active:not(:disabled) { --knob-scale: 1.08; }
+
+  .switch:active:not(:disabled) .switch__knob,
+  .switch.is-dragging .switch__knob {
+    box-shadow: 0 4px 10px rgba(16, 24, 40, .22), 0 1px 2px rgba(16, 24, 40, .1);
+  }
+
+  /* While the pointer drives the knob, CSS must get out of the way entirely. */
+  .switch.is-dragging .switch__knob,
+  .switch.is-dragging .switch__fill { transition: none; }
+
+  /* Settling pulse — fires on commit, lives 180ms longer than the travel. */
+  .switch::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: 999px;
+    border: 2px solid var(--pulse);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .switch.is-pulsing::after {
+    animation: switch-pulse var(--dur-4) var(--ease-out);
+  }
+
+  @keyframes switch-pulse {
+    0%   { opacity: .5; scale: .96; }
+    100% { opacity: 0;  scale: 1.08; }
+  }
+
+  .caption {
+    margin: 16px 6px 0;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ink-faint);
+  }
+
+  /* Reduced motion: kill decorative entrance + pulse, keep state legible. */
+  @media (prefers-reduced-motion: reduce) {
+    .row { animation: none; }
+  }
+  :root[data-reduced-motion="true"] .row { animation: none; }
+</style>
+</head>
+<body>
+
+<main class="page">
+  <header class="page__head">
+    <p class="eyebrow">Motion study</p>
+    <h1>Preferences</h1>
+    <p class="lede">Three live switches, one system. Every transition exists to explain something.</p>
+  </header>
+
+  <section class="card" aria-label="Preferences">
+
+    <div class="row" data-state="on">
+      <div class="row__text">
+        <span class="row__label" id="l-focus">Focus mode</span>
+        <p class="row__desc" id="d-focus">
+          <span class="desc" data-when="on">Notifications wait until you're done.</span>
+          <span class="desc" data-when="off">Notifications arrive as they happen.</span>
+        </p>
+      </div>
+      <button class="switch" type="button" role="switch" aria-checked="true"
+              aria-labelledby="l-focus" aria-describedby="d-focus">
+        <span class="switch__fill" aria-hidden="true"></span>
+        <span class="switch__knob" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <div class="row" data-state="off">
+      <div class="row__text">
+        <span class="row__label" id="l-save">Auto-save</span>
+        <p class="row__desc" id="d-save">
+          <span class="desc" data-when="on">Every edit is written the moment you pause.</span>
+          <span class="desc" data-when="off">Nothing is written until you press ⌘S.</span>
+        </p>
+      </div>
+      <button class="switch" type="button" role="switch" aria-checked="false"
+              aria-labelledby="l-save" aria-describedby="d-save">
+        <span class="switch__fill" aria-hidden="true"></span>
+        <span class="switch__knob" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <div class="row" data-state="off">
+      <div class="row__text">
+        <span class="row__label" id="l-motion">Reduce motion</span>
+        <p class="row__desc" id="d-motion">
+          <span class="desc" data-when="on">Transitions collapse to near-instant.</span>
+          <span class="desc" data-when="off">The full motion vocabulary is on.</span>
+        </p>
+      </div>
+      <button class="switch" type="button" role="switch" aria-checked="false"
+              data-motion-switch
+              aria-labelledby="l-motion" aria-describedby="d-motion">
+        <span class="switch__fill" aria-hidden="true"></span>
+        <span class="switch__knob" aria-hidden="true"></span>
+      </button>
+    </div>
+
+    <div class="row" data-state="off">
+      <div class="row__text">
+        <span class="row__label" id="l-sync">Sync across devices</span>
+        <p class="row__desc" id="d-sync">
+          <span class="desc" data-when="on">Available on the Team plan.</span>
+          <span class="desc" data-when="off">Available on the Team plan.</span>
+        </p>
+      </div>
+      <button class="switch" type="button" role="switch" aria-checked="false" disabled
+              aria-labelledby="l-sync" aria-describedby="d-sync">
+        <span class="switch__fill" aria-hidden="true"></span>
+        <span class="switch__knob" aria-hidden="true"></span>
+      </button>
+    </div>
+
+  </section>
+
+  <p class="caption">Respects <code>prefers-reduced-motion</code>. Drag the knob too — it tracks your finger and springs home.</p>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  const root = document.documentElement;
+  const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const motionOff = () => motionQuery.matches || root.dataset.reducedMotion === 'true';
+
+  document.querySelectorAll('.switch').forEach(setup);
+
+  function setup(el) {
+    const knob  = el.querySelector('.switch__knob');
+    const fill  = el.querySelector('.switch__fill');
+    const row   = el.closest('.row');
+    const travel = parseFloat(getComputedStyle(el).getPropertyValue('--travel')) || 24;
+
+    let pid = null;          // active pointer id
+    let startX = 0;
+    let baseX = 0;           // knob offset when the drag began
+    let dragX = 0;           // live knob offset
+    let dragging = false;
+    let swallowClick = false;
+
+    const isOn = () => el.getAttribute('aria-checked') === 'true';
+
+    if (row) row.dataset.state = isOn() ? 'on' : 'off';
+
+    /* --- settle pulse (skipped when motion is reduced) --- */
+    function pulse() {
+      if (motionOff()) return;
+      el.classList.remove('is-pulsing');
+      void el.offsetWidth;                 // reflow → replay
+      el.classList.add('is-pulsing');
+    }
+
+    el.addEventListener('animationend', (e) => {
+      if (e.animationName === 'switch-pulse') el.classList.remove('is-pulsing');
+    });
+
+    /* --- single source of truth: aria-checked --- */
+    function commit(next) {
+      if (next === isOn()) return;
+      el.setAttribute('aria-checked', String(next));
+      if (row) row.dataset.state = next ? 'on' : 'off';
+      if (el.hasAttribute('data-motion-switch')) {
+        root.dataset.reducedMotion = next ? 'true' : 'false';
+      }
+      pulse();
+    }
+
+    /* --- drag --- */
+    function resetKnob() {
+      el.classList.remove('is-dragging');
+      knob.style.translate = '';
+      fill.style.clipPath = '';
+      dragging = false;
+      dragX = 0;
+    }
+
+    el.addEventListener('pointerdown', (e) => {
+      if (el.disabled) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+      swallowClick = false;
+      pid = e.pointerId;
+      startX = e.clientX;
+      baseX = isOn() ? travel : 0;
+      dragX = baseX;
+      dragging = false;
+
+      try { el.setPointerCapture(pid); } catch (_) {}
+    });
+
+    el.addEventListener('pointermove', (e) => {
+      if (pid !== e.pointerId) return;
+
+      const dx = e.clientX - startX;
+      if (!dragging) {
+        if (Math.abs(dx) < 4) return;      // a click, not a drag
+        dragging = true;
+        el.classList.add('is-dragging');
+      }
+
+      dragX = Math.min(Math.max(baseX + dx, 0), travel);
+      knob.style.translate = dragX + 'px 0';
+      fill.style.clipPath = 'inset(0 ' + ((1 - dragX / travel) * 100) + '% 0 0)';
+    });
+
+    function release(e) {
+      if (pid !== e.pointerId) return;
+      try { el.releasePointerCapture(pid); } catch (_) {}
+      pid = null;
+
+      if (!dragging) return;               // plain click → click handler owns it
+
+      const next = dragX > travel / 2;
+      resetKnob();                         // class off + inline cleared in one tick
+      swallowClick = true;                 // the trailing click must not re-toggle
+      commit(next);
+    }
+
+    el.addEventListener('pointerup', release);
+
+    el.addEventListener('pointercancel', (e) => {
+      if (pid !== e.pointerId) return;
+      pid = null;
+      resetKnob();                         // cancel = revert, no state change
+      swallowClick = true;
+    });
+
+    el.addEventListener('click', () => {
+      if (swallowClick) { swallowClick = false; return; }
+      commit(!isOn());
+    });
+
+    /* clicking the row's text is the same gesture as clicking the switch */
+    if (row) {
+      const text = row.querySelector('.row__text');
+      if (text) {
+        text.addEventListener('click', () => {
+          if (!el.disabled) el.click();
+        });
+      }
+    }
+  }
+})();
+</script>
+</body>
+</html>
