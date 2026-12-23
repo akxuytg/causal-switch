@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Quiet Hours — a switch with a pulse</title>
+<style>
+  :root {
+    --ink: #1f2722;
+    --muted: #676d66;
+    --line: rgba(31, 39, 34, 0.1);
+
+    /* Motion system: three weights, one family of curves. */
+    --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+    --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+    --dur-tap: 140ms;     /* pressure, not travel */
+    --dur-state: 420ms;   /* a single setting changes */
+    --dur-scene: 720ms;   /* the room notices */
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+
+  html { min-height: 100%; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100svh;
+    padding: 36px 20px;
+    display: grid;
+    place-items: center;
+    overflow-x: hidden;
+    color: var(--ink);
+    background: #ece8de;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* The room behind the card. One layer fades; nothing repaints a gradient. */
+  .ambient {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0.22;
+    background:
+      radial-gradient(55% 55% at 82% 6%, rgba(255, 205, 120, 0.9), transparent 68%),
+      radial-gradient(50% 50% at 6% 96%, rgba(133, 160, 198, 0.55), transparent 70%);
+    transition: opacity 900ms var(--ease-in-out);
+  }
+  body.is-on .ambient { opacity: 0.82; }
+
+  .stage {
+    position: relative;
+    z-index: 1;
+    width: min(100%, 640px);
+  }
+
+  .quiet-card {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    padding: 28px 30px 26px;
+    border: 1px solid rgba(255, 255, 255, 0.85);
+    border-radius: 30px;
+    background: #fcfaf4;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 30px 70px -34px rgba(54, 46, 28, 0.42),
+      0 2px 10px rgba(54, 46, 28, 0.05);
+    animation: card-in 760ms var(--ease-out) both;
+    transition:
+      box-shadow var(--dur-scene) var(--ease-in-out),
+      border-color var(--dur-scene) var(--ease-in-out);
+  }
+  .quiet-card.is-on {
+    border-color: rgba(255, 226, 175, 0.9);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.9),
+      0 32px 80px -34px rgba(83, 55, 18, 0.42),
+      0 2px 10px rgba(83, 55, 18, 0.05);
+  }
+
+  .quiet-card > :not(.card-aura) {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Warm corner light. The outer layer fades; the inner layer breathes. */
+  .card-aura {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur-scene) var(--ease-in-out);
+  }
+  .card-aura-breathe {
+    position: absolute;
+    inset: -20%;
+    background: radial-gradient(50% 50% at 80% 10%, rgba(255, 196, 106, 0.62), transparent 70%);
+    transform: scale(1);
+  }
+  .is-on .card-aura { opacity: 0.9; }
+  .is-on .card-aura-breathe {
+    animation: breathe 8s var(--ease-in-out) 800ms infinite;
+  }
+
+  .card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+
+  .eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.17em;
+    text-transform: uppercase;
+    color: #666c65;
+  }
+  .eyebrow-mark {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #8d9a91;
+    box-shadow: 0 0 0 4px rgba(141, 154, 145, 0.13);
+    transition:
+      background-color var(--dur-state) var(--ease-in-out),
+      box-shadow var(--dur-state) var(--ease-in-out);
+  }
+  .is-on .eyebrow-mark {
+    background: #e39a33;
+    box-shadow:
+      0 0 0 4px rgba(227, 154, 51, 0.18),
+      0 0 14px rgba(227, 154, 51, 0.5);
+  }
+
+  .window {
+    flex: 0 0 auto;
+    padding: 6px 11px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.48);
+    color: #6f756e;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.05em;
+  }
+
+  .setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 28px;
+    margin-top: 20px;
+    padding: 24px 0;
+    border-top: 1px solid rgba(30, 38, 34, 0.09);
+    border-bottom: 1px solid rgba(30, 38, 34, 0.09);
+  }
+
+  .setting-copy { min-width: 0; }
+
+  .title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  h1 {
+    margin: 0;
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, ui-serif, Georgia, serif;
+    font-size: clamp(30px, 5vw, 38px);
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.028em;
+  }
+
+  /* A two-frame odometer: the label moves only as far as the state does. */
+  .state-window {
+    display: block;
+    width: 44px;
+    height: 26px;
+    overflow: hidden;
+    border: 1px solid rgba(30, 38, 34, 0.1);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.46);
+    transition:
+      background-color var(--dur-state) var(--ease-in-out),
+      border-color var(--dur-state) var(--ease-in-out);
+  }
+  .state-reel {
+    display: flex;
+    flex-direction: column;
+    transform: translateY(0);
+    transition: transform var(--dur-state) var(--ease-out);
+  }
+  .state-reel span {
+    display: grid;
+    place-items: center;
+    height: 24px;
+    color: #6f756e;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    transition: color var(--dur-state) var(--ease-in-out);
+  }
+  .is-on .state-window {
+    border-color: rgba(190, 124, 24, 0.28);
+    background: rgba(233, 162, 59, 0.14);
+  }
+  .is-on .state-reel { transform: translateY(-24px); }
+  .is-on .state-reel span { color: #68450f; }
+
+  /* Crossfade with a small directional bias, so the copy changes with the switch. */
+  .desc-stack { display: grid; margin-top: 11px; }
+  .desc {
+    grid-area: 1 / 1;
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.5;
+    transition:
+      opacity 260ms var(--ease-in-out),
+      transform var(--dur-state) var(--ease-out);
+  }
+  .desc-on { opacity: 0; transform: translateY(7px); }
+  .is-on .desc-off { opacity: 0; transform: translateY(-7px); }
+  .is-on .desc-on {
+    opacity: 1;
+    transform: translateY(0);
+    transition-delay: 70ms;
+  }
+
+  /* -----------------------------------------------------------------------
+     The switch
+     Thumb: tactile, spring-eased, squashes into the direction of travel.
+     Track fill: wipes out from the left, like the thumb is pulling the light.
+     Mark: a dot becomes a drawn check; the ring is a single confirmation pulse.
+     ----------------------------------------------------------------------- */
+  .switch {
+    --w: 78px;
+    --h: 46px;
+    --pad: 5px;
+    --thumb: 36px;
+    --travel: 32px;
+
+    position: relative;
+    flex: 0 0 auto;
+    width: var(--w);
+    height: var(--h);
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+    isolation: isolate;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    appearance: none;
+  }
+  .switch:focus-visible {
+    outline: 2px solid #2e6b5e;
+    outline-offset: 5px;
+  }
+
+  .switch-aura {
+    position: absolute;
+    inset: -12px -10px;
+    z-index: -1;
+    border-radius: 999px;
+    background: radial-gradient(closest-side, rgba(233, 162, 59, 0.38), transparent 72%);
+    opacity: 0;
+    transform: scale(0.82);
+    pointer-events: none;
+    transition:
+      opacity 300ms var(--ease-out),
+      transform 520ms var(--ease-out);
+  }
+  .switch:hover .switch-aura,
+  .switch:focus-visible .switch-aura {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  .switch[aria-checked="true"] .switch-aura { opacity: 0.95; }
+  .switch[aria-checked="true"]:hover .switch-aura { transform: scale(1.06); }
+
+  .switch-track {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: inherit;
+    background: #dedad0;
+    box-shadow:
+      inset 0 2px 5px rgba(48, 40, 22, 0.16),
+      inset 0 0 0 1px rgba(48, 40, 22, 0.06),
+      0 1px 0 rgba(255, 255, 255, 0.7);
+  }
+
+  .track-fill {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(105deg, #1f2a3f 0%, #2b3a56 58%, #3a4b6b 100%);
+    box-shadow:
+      inset 0 2px 6px rgba(0, 0, 0, 0.3),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform 440ms var(--ease-out);
+  }
+  .switch[aria-checked="true"] .track-fill { transform: scaleX(1); }
+
+  .thumb {
+    position: absolute;
+    top: var(--pad);
+    left: var(--pad);
+    display: grid;
+    place-items: center;
+    width: var(--thumb);
+    height: var(--thumb);
+    border-radius: 50%;
+    background: #fffdf8;
+    box-shadow:
+      0 3px 9px rgba(40, 32, 16, 0.22),
+      0 1px 2px rgba(40, 32, 16, 0.26),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    transform: translateX(0);
+    transform-origin: left center;
+    transition:
+      transform 460ms var(--ease-spring),
+      box-shadow var(--dur-state) var(--ease-in-out);
+    will-change: transform;
+  }
+
+  /* Amber lamp surface fades in over the white thumb. */
+  .thumb::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: linear-gradient(155deg, #ffedc2 0%, #f6c36a 100%);
+    opacity: 0;
+    transition: opacity var(--dur-state) var(--ease-in-out);
+  }
+  .switch[aria-checked="true"] .thumb {
+    transform: translateX(var(--travel));
+    box-shadow:
+      0 4px 14px rgba(60, 36, 4, 0.34),
+      0 1px 2px rgba(60, 36, 4, 0.3),
+      inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  }
+  .switch[aria-checked="true"] .thumb::before { opacity: 1; }
+
+  /* Pressing is not a smaller click: the thumb leans into where it is going. */
+  .switch:active .thumb {
+    transform: translateX(0) scaleX(1.14);
+    transition-duration: var(--dur-tap);
+    transition-timing-function: var(--ease-out);
+  }
+  .switch[aria-checked="true"]:active .thumb {
+    transform: translateX(calc(var(--travel) - 4px)) scaleX(1.14);
+  }
+
+  .thumb-icon {
+    position: relative;
+    z-index: 1;
+    width: 22px;
+    height: 22px;
+    overflow: visible;
+    color: #6c736c;
+    transition: color var(--dur-state) var(--ease-in-out);
+  }
+  .switch[aria-checked="true"] .thumb-icon { color: #4a330d; }
+
+  .icon-dot {
+    fill: currentColor;
+    opacity: 1;
+    transform: scale(1);
+    transform-box: fill-box;
+    transform-origin: center;
+    transition:
+      transform 300ms var(--ease-spring) 110ms,
+      opacity 150ms linear 110ms;
+  }
+  .switch[aria-checked="true"] .icon-dot {
+    opacity: 0;
+    transform: scale(0.2);
+    transition:
+      transform 180ms var(--ease-out),
+      opacity 140ms linear;
+  }
+
+  .icon-check {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-dasharray: 16;
+    stroke-dashoffset: 16;
+    transition: stroke-dashoffset 120ms var(--ease-out);
+  }
+  .switch[aria-checked="true"] .icon-check {
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 300ms var(--ease-out) 90ms;
+  }
+
+  .thumb-ripple {
+    position: absolute;
+    inset: 0;
+    border: 1.5px solid rgba(233, 162, 59, 0.75);
+    border-radius: 50%;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .switch[aria-checked="false"] .thumb-ripple {
+    border-color: rgba(120, 132, 120, 0.5);
+  }
+  .thumb-ripple.is-pulsing {
+    animation: ripple 560ms var(--ease-out);
+  }
+
+  /* -----------------------------------------------------------------------
+     The affected area: notifications are physically tucked away and returned
+     with a short stagger. The held slot uses a drifting "z" as the only idle
+     animation in the component.
+     ----------------------------------------------------------------------- */
+  .preview { margin-top: 22px; }
+
+  .preview-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .preview-title {
+    color: #666c65;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+  }
+
+  .held-pill {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    background: rgba(30, 38, 34, 0.06);
+    color: #666c65;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1;
+    transition:
+      background-color var(--dur-state) var(--ease-in-out),
+      color var(--dur-state) var(--ease-in-out);
+  }
+  .is-on .held-pill {
+    background: rgba(233, 162, 59, 0.2);
+    color: #68450f;
+  }
+  .held-count {
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+  .held-pill.is-bumped { animation: bump 420ms var(--ease-spring); }
+
+  .ping-stage {
+    position: relative;
+    height: 148px;
+  }
+
+  .ping-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ping {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 44px;
+    padding: 0 14px 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.62);
+    box-shadow: 0 1px 2px rgba(35, 28, 14, 0.04);
+    transition:
+      opacity 260ms var(--ease-in-out),
+      transform 460ms var(--ease-spring);
+    transition-delay: calc(var(--i) * 45ms + 100ms);
+  }
+  .ping:nth-child(1) { --i: 0; }
+  .ping:nth-child(2) { --i: 1; }
+  .ping:nth-child(3) { --i: 2; }
+
+  .is-on .ping {
+    opacity: 0;
+    transform: translateY(14px) scale(0.96);
+    pointer-events: none;
+    transition-duration: 240ms, 300ms;
+    transition-delay: calc(var(--i) * 35ms);
+  }
+
+  .ping-avatar {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    font-size: 11px;
+    font-weight: 800;
+  }
+  .avatar-maya { background: #f3d9c8; color: #7a4527; }
+  .avatar-build { background: #d6e4dc; color: #2f5b46; }
+  .avatar-sam { background: #dbe0ef; color: #3d4b7a; }
+
+  .ping-copy {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .ping-name {
+    flex: 0 0 auto;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .ping-msg {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ping-time {
+    flex: 0 0 auto;
+    color: #737970;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .held-slot {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    overflow: hidden;
+    padding: 0 16px;
+    border: 1px dashed rgba(160, 116, 45, 0.35);
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(255, 248, 230, 0.72), rgba(255, 244, 218, 0.45));
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(8px) scale(0.985);
+    pointer-events: none;
+    transition:
+      opacity 180ms var(--ease-in-out),
+      transform 300ms var(--ease-out),
+      visibility 0s linear 180ms;
+  }
+  .is-on .held-slot {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+    transition:
+      opacity 320ms var(--ease-out) 170ms,
+      transform 460ms var(--ease-spring) 170ms,
+      visibility 0s;
+  }
+
+  .zzz {
+    position: relative;
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+  }
+  .zzz span {
+    position: absolute;
+    color: #b47a22;
+    font-family: ui-serif, Georgia, serif;
+    font-weight: 700;
+    line-height: 1;
+    opacity: 0;
+  }
+  .zzz span:nth-child(1) { left: 6px; bottom: 8px; font-size: 14px; }
+  .zzz span:nth-child(2) { left: 14px; bottom: 14px; font-size: 18px; }
+  .zzz span:nth-child(3) { left: 22px; bottom: 20px; font-size: 23px; }
+
+  .is-on .zzz span {
+    animation: drift 3s var(--ease-in-out) infinite;
+  }
+  .is-on .zzz span:nth-child(1) { animation-delay: 0s; }
+  .is-on .zzz span:nth-child(2) { animation-delay: 450ms; }
+  .is-on .zzz span:nth-child(3) { animation-delay: 900ms; }
+
+  .held-copy strong {
+    display: block;
+    color: #3c2b12;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .held-copy span {
+    display: block;
+    margin-top: 3px;
+    color: #6f5a36;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  .preview-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0 0;
+    color: #6b716a;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .foot-dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #a8b0a6;
+    transition:
+      background-color var(--dur-state) var(--ease-in-out),
+      box-shadow var(--dur-state) var(--ease-in-out);
+  }
+  .is-on .foot-dot {
+    background: #e39a33;
+    box-shadow: 0 0 0 4px rgba(233, 162, 59, 0.15);
+  }
+
+  .foot-stack { display: grid; }
+  .foot-off,
+  .foot-on {
+    grid-area: 1 / 1;
+    transition:
+      opacity 240ms var(--ease-in-out),
+      transform 360ms var(--ease-out);
+  }
+  .foot-on { opacity: 0; transform: translateY(5px); }
+  .is-on .foot-off { opacity: 0; transform: translateY(-5px); }
+  .is-on .foot-on {
+    opacity: 1;
+    transform: translateY(0);
+    transition-delay: 100ms;
+  }
+
+  .hint {
+    margin: 16px 6px 0;
+    color: #5f665f;
+    font-size: 12px;
+    line-height: 1.6;
+    text-align: center;
+    animation: hint-in 700ms var(--ease-out) 160ms both;
+  }
+  kbd {
+    padding: 1px 5px;
+    border: 1px solid rgba(43, 50, 44, 0.16);
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.5);
+    box-shadow: 0 1px 0 rgba(43, 50, 44, 0.08);
+    color: #4d554e;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  @keyframes card-in {
+    from { opacity: 0; transform: translateY(16px) scale(0.985); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes hint-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes breathe {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.045); }
+  }
+  @keyframes ripple {
+    0% { opacity: 0.75; transform: scale(1); }
+    100% { opacity: 0; transform: scale(1.85); }
+  }
+  @keyframes bump {
+    0%, 100% { transform: scale(1); }
+    40% { transform: scale(1.09); }
+  }
+  @keyframes drift {
+    0% { opacity: 0; transform: translate(0, 6px) rotate(-8deg); }
+    22% { opacity: 0.85; }
+    70% { opacity: 0.55; }
+    100% { opacity: 0; transform: translate(16px, -26px) rotate(9deg); }
+  }
+
+  @media (forced-colors: active) {
+    .switch:focus-visible { outline: 3px solid Highlight; }
+    .quiet-card { border: 1px solid CanvasText; }
+    .switch-track { border: 2px solid ButtonText; background: Canvas; }
+    .track-fill { background: Highlight; box-shadow: none; }
+    .thumb { border: 2px solid ButtonText; background: Canvas; box-shadow: none; }
+    .thumb::before { display: none; }
+    .thumb-icon { color: ButtonText; }
+    .ping { border: 1px solid CanvasText; background: Canvas; }
+    .held-slot { border: 2px dashed CanvasText; background: Canvas; }
+    .held-pill { border: 1px solid CanvasText; }
+  }
+
+  @media (max-width: 520px) {
+    body { padding: 24px 14px; }
+    .quiet-card { padding: 24px 20px 22px; border-radius: 26px; }
+    .setting { gap: 16px; padding: 20px 0; }
+    .switch {
+      --w: 70px;
+      --h: 42px;
+      --pad: 5px;
+      --thumb: 32px;
+      --travel: 28px;
+    }
+    .thumb-icon { width: 20px; height: 20px; }
+    .ping-time { display: none; }
+    .held-slot { gap: 10px; padding: 0 12px; }
+    .zzz { width: 36px; }
+    .held-copy span { font-size: 11.5px; }
+  }
+
+  @media (max-width: 360px) {
+    .quiet-card { padding: 22px 16px 20px; }
+    .window { display: none; }
+    h1 { font-size: 27px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      transition-delay: 0ms !important;
+    }
+    .card-aura-breathe,
+    .zzz span { animation: none !important; }
+    .zzz span { opacity: 0 !important; }
+    .is-on .zzz span { opacity: 0.7 !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="ambient" aria-hidden="true"></div>
+
+<main class="stage">
+  <section class="quiet-card" id="quietCard" aria-labelledby="quietTitle">
+    <span class="card-aura" aria-hidden="true"><span class="card-aura-breathe"></span></span>
+
+    <header class="card-top">
+      <span class="eyebrow">
+        <span class="eyebrow-mark" aria-hidden="true"></span>
+        Focus &amp; quiet
+      </span>
+      <span class="window">22:00 — 07:00</span>
+    </header>
+
+    <div class="setting">
+      <div class="setting-copy">
+        <div class="title-row">
+          <h1 id="quietTitle">Quiet hours</h1>
+          <span class="state-window" aria-hidden="true">
+            <span class="state-reel"><span>Off</span><span>On</span></span>
+          </span>
+        </div>
+        <div class="desc-stack">
+          <p class="desc desc-off" id="quietDescOff">Pings arrive the moment they land.</p>
+          <p class="desc desc-on" id="quietDescOn" aria-hidden="true">Pings wait softly until morning.</p>
+        </div>
+      </div>
+
+      <button
+        class="switch"
+        id="quietSwitch"
+        type="button"
+        role="switch"
+        aria-checked="false"
+        aria-labelledby="quietTitle"
+        aria-describedby="quietDescOff"
+      >
+        <span class="switch-aura" aria-hidden="true"></span>
+        <span class="switch-track" aria-hidden="true">
+          <span class="track-fill"></span>
+        </span>
+        <span class="thumb" aria-hidden="true">
+          <span class="thumb-ripple" id="thumbRipple"></span>
+          <svg class="thumb-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle class="icon-dot" cx="12" cy="12" r="3.2"></circle>
+            <path class="icon-check" d="M7 12.5l3.2 3.2L17 9"></path>
+          </svg>
+        </span>
+      </button>
+    </div>
+
+    <div class="preview">
+      <div class="preview-head">
+        <span class="preview-title">Tonight’s pings</span>
+        <span class="held-pill" id="heldPill"><span class="held-count" id="heldCount">0</span> held</span>
+      </div>
+
+      <div class="ping-stage">
+        <ul class="ping-list" id="pingList">
+          <li class="ping">
+            <span class="ping-avatar avatar-maya" aria-hidden="true">M</span>
+            <span class="ping-copy">
+              <span class="ping-name">Maya</span>
+              <span class="ping-msg">Dinner at eight?</span>
+            </span>
+            <span class="ping-time">21:42</span>
+          </li>
+          <li class="ping">
+            <span class="ping-avatar avatar-build" aria-hidden="true">B</span>
+            <span class="ping-copy">
+              <span class="ping-name">Build bot</span>
+              <span class="ping-msg">Deploy #148 is green.</span>
+            </span>
+            <span class="ping-time">21:47</span>
+          </li>
+          <li class="ping">
+            <span class="ping-avatar avatar-sam" aria-hidden="true">S</span>
+            <span class="ping-copy">
+              <span class="ping-name">Sam</span>
+              <span class="ping-msg">You up?</span>
+            </span>
+            <span class="ping-time">21:51</span>
+          </li>
+        </ul>
+
+        <div class="held-slot" aria-hidden="true">
+          <div class="zzz"><span>z</span><span>z</span><span>z</span></div>
+          <div class="held-copy">
+            <strong>All quiet.</strong>
+            <span>3 pings tucked away until 07:00.</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="preview-foot">
+        <span class="foot-dot" aria-hidden="true"></span>
+        <span class="foot-stack">
+          <span class="foot-off" id="footOff">Delivered instantly · vibration on</span>
+          <span class="foot-on" id="footOn" aria-hidden="true">Held in your quiet queue · no buzz</span>
+        </span>
+      </p>
+    </div>
+
+    <p class="sr-only" id="liveStatus" role="status" aria-live="polite" aria-atomic="true"></p>
+  </section>
+
+  <p class="hint">
+    Click, <kbd>Space</kbd>, or <kbd>Enter</kbd> to toggle. Motion settles when your device prefers less.
+  </p>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  var card = document.getElementById("quietCard");
+  var sw = document.getElementById("quietSwitch");
+  var descOff = document.getElementById("quietDescOff");
+  var descOn = document.getElementById("quietDescOn");
+  var pingList = document.getElementById("pingList");
+  var heldCount = document.getElementById("heldCount");
+  var heldPill = document.getElementById("heldPill");
+  var footOff = document.getElementById("footOff");
+  var footOn = document.getElementById("footOn");
+  var live = document.getElementById("liveStatus");
+  var ripple = document.getElementById("thumbRipple");
+  var motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  var on = false;
+
+  function restartAnimation(el, className) {
+    el.classList.remove(className);
+    void el.offsetWidth; // reflow so the one-shot animation can run again
+    el.classList.add(className);
+  }
+
+  ripple.addEventListener("animationend", function () {
+    ripple.classList.remove("is-pulsing");
+  });
+  heldPill.addEventListener("animationend", function () {
+    heldPill.classList.remove("is-bumped");
+  });
+
+  function apply(next, announce) {
+    on = next;
+    var checked = String(on);
+
+    sw.setAttribute("aria-checked", checked);
+    card.classList.toggle("is-on", on);
+    document.body.classList.toggle("is-on", on);
+
+    descOff.setAttribute("aria-hidden", checked);
+    descOn.setAttribute("aria-hidden", String(!on));
+    sw.setAttribute("aria-describedby", on ? "quietDescOn" : "quietDescOff");
+
+    pingList.setAttribute("aria-hidden", checked);
+    heldCount.textContent = on ? "3" : "0";
+
+    footOff.setAttribute("aria-hidden", checked);
+    footOn.setAttribute("aria-hidden", String(!on));
+
+    if (!announce) return;
+
+    live.textContent = on
+      ? "Quiet hours on. Three notifications will be held until 7 a.m."
+      : "Quiet hours off. Notifications will arrive right away.";
+
+    if (!motionQuery.matches) {
+      restartAnimation(ripple, "is-pulsing");
+      restartAnimation(heldPill, "is-bumped");
+    }
+  }
+
+  // A native button already turns Space and Enter into a click.
+  sw.addEventListener("click", function () {
+    apply(!on, true);
+  });
+
+  apply(false, false);
+})();
+</script>
+</body>
+</html>
