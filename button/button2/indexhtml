@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ambient Motion Switch</title>
+<style>
+  :root {
+    --bg-0: #0c0d12;
+    --text: #eef0f5;
+    --text-dim: #6b7085;
+    --accent: #ffb347;
+    --accent-deep: #ff7a2f;
+    --track-off: #232630;
+    --thumb-hi: #ffffff;
+    --thumb-lo: #d8dbe6;
+
+    /* Motion tokens — one system, tuned by weight */
+    --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);   /* entrance, settle */
+    --ease-spring:   cubic-bezier(0.34, 1.3, 0.64, 1); /* small overshoot */
+    --ease-thunk:    cubic-bezier(0.5, 0, 0.5, 1);     /* press, color */
+
+    --dur-tap:   100ms;
+    --dur-slide: 420ms;
+    --dur-fill:  320ms;
+    --dur-pulse: 560ms;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    display: grid;
+    place-items: center;
+    background: radial-gradient(circle at 50% 20%, #171a22 0%, var(--bg-0) 70%);
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    overflow: hidden;
+  }
+
+  /* ── Ambient orbs: only breathe when the switch is on ─────────── */
+  .ambient { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .orb {
+    position: absolute; border-radius: 50%;
+    filter: blur(60px); opacity: 0.3;
+    animation: drift 14s ease-in-out infinite;
+    animation-play-state: paused;   /* frozen in place when off */
+  }
+  .orb--1 { width: 320px; height: 320px; top: 10%; left: 15%; background: #ff8a3d; }
+  .orb--2 { width: 280px; height: 280px; bottom: 8%; right: 12%; background: #ffb347; opacity: 0.2; animation-duration: 18s; animation-delay: -4s; }
+  .orb--3 { width: 220px; height: 220px; top: 55%; left: 60%; background: #6f8cff; opacity: 0.12; animation-duration: 22s; animation-delay: -8s; }
+  body.is-on .orb { animation-play-state: running; }
+  @keyframes drift {
+    0%, 100% { transform: translate(0, 0) scale(1); }
+    33%      { transform: translate(40px, -30px) scale(1.08); }
+    66%      { transform: translate(-30px, 30px) scale(0.95); }
+  }
+
+  /* ── Panel ─────────────────────────────────────────────────────── */
+  .panel {
+    position: relative;
+    display: flex; flex-direction: column; align-items: center; gap: 24px;
+    padding: 36px 44px; border-radius: 24px;
+    background: linear-gradient(180deg, rgba(30,33,43,0.85), rgba(20,22,29,0.85));
+    border: 1px solid rgba(255,255,255,0.06);
+    box-shadow: 0 30px 80px -20px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.04);
+    backdrop-filter: blur(10px);
+    transition: box-shadow 500ms var(--ease-out-soft);
+    animation: panelIn 600ms var(--ease-out-soft) both;
+  }
+  body.is-on .panel {
+    box-shadow: 0 30px 80px -20px rgba(0,0,0,0.6),
+                0 0 80px -30px rgba(255,138,61,0.5),
+                inset 0 1px 0 rgba(255,255,255,0.06);
+  }
+  @keyframes panelIn {
+    from { opacity: 0; transform: translateY(12px) scale(0.98); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  .panel__title {
+    font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--text-dim); font-weight: 600;
+  }
+
+  /* ── Switch: mechanical personality, restrained ───────────────── */
+  .switch {
+    position: relative; border: 0; background: none; padding: 0;
+    cursor: pointer; -webkit-tap-highlight-color: transparent;
+    outline: none; border-radius: 999px;
+    touch-action: manipulation;
+  }
+
+  /* Soft halo, breathes via scale (no opacity conflict) */
+  .switch__glow {
+    position: absolute; inset: -8px; border-radius: 999px;
+    background: radial-gradient(ellipse, rgba(255,138,61,0.55), transparent 75%);
+    opacity: 0; pointer-events: none;
+    transition: opacity 500ms var(--ease-out-soft);
+    will-change: transform, opacity;
+  }
+  .switch[aria-checked="true"] .switch__glow {
+    opacity: 0.9;
+    animation: glowBreath 3.2s ease-in-out infinite;
+  }
+  @keyframes glowBreath {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.08); }
+  }
+
+  /* Track: color crossfade via easing token */
+  .switch__track {
+    position: relative; display: block;
+    width: 76px; height: 40px; border-radius: 999px;
+    background: var(--track-off);
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.5), inset 0 -1px 0 rgba(255,255,255,0.03);
+    transition: background-color var(--dur-fill) var(--ease-thunk),
+                box-shadow var(--dur-fill) var(--ease-thunk);
+  }
+  .switch[aria-checked="true"] .switch__track {
+    background: linear-gradient(90deg, var(--accent-deep), var(--accent));
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.3), inset 0 -1px 0 rgba(255,255,255,0.1);
+  }
+
+  /* Thumb: slides on spring, squishes on press (anticipation) */
+  .switch__thumb {
+    position: absolute; top: 4px; left: 4px;
+    width: 32px; height: 32px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, var(--thumb-hi), var(--thumb-lo) 70%);
+    box-shadow: 0 1px 4px rgba(0,0,0,0.45),
+                0 0 0 0.5px rgba(0,0,0,0.2),
+                inset 0 -1px 2px rgba(0,0,0,0.15);
+    display: grid; place-items: center;
+    transform: translateX(0) scale(1);
+    transition: transform var(--dur-slide) var(--ease-spring);
+    will-change: transform;
+  }
+  .switch[aria-checked="true"] .switch__thumb {
+    transform: translateX(36px) scale(1);
+  }
+  /* Press: fast squish toward the track (uses native :active) */
+  .switch:active .switch__thumb {
+    transition-duration: var(--dur-tap);
+    transition-timing-function: var(--ease-thunk);
+  }
+  .switch:active:not([aria-checked="true"]) .switch__thumb {
+    transform: translateX(0) scale(0.9);
+  }
+  .switch:active[aria-checked="true"] .switch__thumb {
+    transform: translateX(36px) scale(0.9);
+  }
+
+  /* Subtle lift on hover — shadow only, no transform conflict */
+  @media (hover: hover) {
+    .switch:hover .switch__thumb {
+      box-shadow: 0 3px 8px rgba(0,0,0,0.5),
+                  0 0 0 0.5px rgba(0,0,0,0.2),
+                  inset 0 -1px 2px rgba(0,0,0,0.15);
+    }
+  }
+
+  /* Icons: rotate + crossfade — a dial, not a cut */
+  .switch__icon {
+    grid-area: 1 / 1;
+    width: 16px; height: 16px;
+    transition: opacity 220ms var(--ease-out-soft),
+                transform 340ms var(--ease-spring);
+  }
+  .switch__icon--off { color: #9aa0b3; opacity: 1; transform: scale(1) rotate(0deg); }
+  .switch__icon--on  { color: var(--accent-deep); opacity: 0; transform: scale(0.4) rotate(-90deg); }
+  .switch[aria-checked="true"] .switch__icon--off { opacity: 0; transform: scale(0.4) rotate(90deg); }
+  .switch[aria-checked="true"] .switch__icon--on  { opacity: 1; transform: scale(1) rotate(0deg); }
+
+  /* Shockwave: rings out from the destination thumb position */
+  .switch__pulse {
+    position: absolute; top: 50%; left: 4px;
+    width: 32px; height: 32px; margin-top: -16px;
+    border-radius: 50%; border: 2px solid var(--accent);
+    opacity: 0; pointer-events: none;
+    transform: translateX(var(--pulse-x, 0px)) scale(0.5);
+  }
+  .switch.is-pulsing .switch__pulse {
+    animation: pulse var(--dur-pulse) var(--ease-out-soft);
+  }
+  @keyframes pulse {
+    0%   { opacity: 0.8; transform: translateX(var(--pulse-x, 0px)) scale(0.5); }
+    100% { opacity: 0;   transform: translateX(var(--pulse-x, 0px)) scale(3); }
+  }
+
+  /* Focus ring: only for keyboard, animates in */
+  .switch:focus-visible::after {
+    content: ""; position: absolute; inset: -6px; border-radius: 999px;
+    border: 2px solid rgba(255,179,71,0.8);
+    animation: focusIn 240ms var(--ease-out-soft);
+    pointer-events: none;
+  }
+  @keyframes focusIn {
+    from { opacity: 0; transform: scale(0.92); }
+    to   { opacity: 1; transform: scale(1); }
+  }
+
+  /* Status: vertical swap, spring-damped */
+  .status { position: relative; height: 20px; width: 110px; overflow: hidden; }
+  .status__text {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px; font-weight: 500; letter-spacing: 0.01em;
+    transition: opacity 240ms var(--ease-out-soft),
+                transform 360ms var(--ease-spring);
+  }
+  .status__text--off { color: var(--text-dim); opacity: 1; transform: translateY(0); }
+  .status__text--on  { color: var(--accent);   opacity: 0; transform: translateY(100%); }
+  body.is-on .status__text--off { opacity: 0; transform: translateY(-100%); }
+  body.is-on .status__text--on  { opacity: 1; transform: translateY(0); }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+  <div class="ambient" aria-hidden="true">
+    <div class="orb orb--1"></div>
+    <div class="orb orb--2"></div>
+    <div class="orb orb--3"></div>
+  </div>
+
+  <main class="panel">
+    <div class="panel__title">Ambient Motion</div>
+
+    <button class="switch" id="switch" role="switch" aria-checked="false" aria-label="Ambient motion">
+      <span class="switch__glow" aria-hidden="true"></span>
+      <span class="switch__track" aria-hidden="true">
+        <span class="switch__thumb">
+          <svg class="switch__icon switch__icon--off" viewBox="0 0 16 16" fill="currentColor">
+            <rect x="5" y="3.5" width="2" height="9" rx="1"/>
+            <rect x="9" y="3.5" width="2" height="9" rx="1"/>
+          </svg>
+          <svg class="switch__icon switch__icon--on" viewBox="0 0 16 16" fill="currentColor">
+            <path d="M5 3.5l7.5 4.5L5 12.5z"/>
+          </svg>
+        </span>
+      </span>
+      <span class="switch__pulse" aria-hidden="true"></span>
+    </button>
+
+    <div class="status">
+      <span class="status__text status__text--off">Still</span>
+      <span class="status__text status__text--on">In motion</span>
+    </div>
+  </main>
+
+  <script>
+    const sw = document.getElementById('switch');
+    const pulse = sw.querySelector('.switch__pulse');
+    let pulseTimer;
+
+    sw.addEventListener('click', () => {
+      const nextOn = sw.getAttribute('aria-checked') !== 'true';
+
+      /* Pulse originates from the thumb's destination */
+      pulse.style.setProperty('--pulse-x', nextOn ? '36px' : '0px');
+
+      sw.setAttribute('aria-checked', String(nextOn));
+      document.body.classList.toggle('is-on', nextOn);
+
+      sw.classList.remove('is-pulsing');
+      void sw.offsetWidth;               /* force reflow → restart animation */
+      sw.classList.add('is-pulsing');
+      clearTimeout(pulseTimer);
+      pulseTimer = setTimeout(() => sw.classList.remove('is-pulsing'), 600);
+    });
+  </script>
+</body>
+</html>
