@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Switch — motion bench</title>
+<style>
+  /* ═══════════════════════════════════════════════════════════════════
+     MOTION SYSTEM
+     Five durations, five curves. Every state change in this file is an
+     interpolation between two of these tokens — no component carries a
+     hand-tuned duration of its own.
+     ═══════════════════════════════════════════════════════════════════ */
+  :root {
+    color-scheme: dark;
+
+    --m-tap:    90ms;   /* the finger is down — the fastest beat        */
+    --m-move:   260ms;  /* the thumb travels                            */
+    --m-settle: 240ms;  /* mass arrives and squashes                    */
+    --m-color:  170ms;  /* surfaces change meaning                      */
+    --m-fade:   160ms;  /* text and rings enter                         */
+
+    --e-tap:    cubic-bezier(.34, .80, .40, 1);   /* instant, soft stop  */
+    --e-move:   cubic-bezier(.20, .85, .25, 1);   /* decisive, no bounce */
+    --e-settle: cubic-bezier(.34, 1.56, .64, 1);  /* a little overshoot  */
+    --e-color:  cubic-bezier(.40, .00, .20, 1);   /* symmetric crossfade */
+    --e-out:    cubic-bezier(.16, 1, .30, 1);     /* clean arrival       */
+
+    /* ── palette ─────────────────────────────────────────────────── */
+    --card:           #151b22;
+    --line:           #222b35;
+    --ink:            #e7eef4;
+    --ink-dim:        #8c99a9;
+    --track-off:      #2a333d;
+    --track-off-line: #3b4753;
+    --track-on:       #2ec48a;
+    --track-on-line:  #48d79f;
+    --thumb-hi:       #ffffff;
+    --thumb-lo:       #e4ecf1;
+    --ring:           #5ad0a8;
+  }
+
+  /* ── reset ─────────────────────────────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 48px 20px;
+    background: radial-gradient(120% 100% at 50% 0%, #17202a 0%, #0b0f14 62%);
+    color: var(--ink);
+    font: 400 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+          Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── panel ─────────────────────────────────────────────────────── */
+  .panel {
+    width: min(540px, 100%);
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow:
+      0 30px 70px -40px rgba(0, 0, 0, .95),
+      inset 0 1px 0 rgba(255, 255, 255, .04);
+    overflow: hidden;
+  }
+
+  .panel__head { padding: 22px 20px 18px; }
+  .panel__title {
+    margin: 0 0 5px;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+  }
+  .panel__sub { margin: 0; font-size: 13px; color: var(--ink-dim); }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 14px 20px;
+    border-top: 1px solid var(--line);
+  }
+  .row__meta { min-width: 0; }
+  .row__label { display: block; font-size: 14px; font-weight: 500; }
+  .row__hint {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: var(--ink-dim);
+    will-change: transform;
+  }
+
+  .panel__foot {
+    padding: 13px 20px;
+    border-top: 1px solid var(--line);
+    background: rgba(255, 255, 255, .015);
+    font-size: 12px;
+    color: var(--ink-dim);
+  }
+  .panel__foot code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: #a9b6c4;
+    background: rgba(255, 255, 255, .06);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  /* ═══════════════════════════════════════════════════════════════════
+     SWITCH
+     Geometry lives in four custom properties; a size variant only
+     overrides those. Nothing else about the motion changes.
+     ═══════════════════════════════════════════════════════════════════ */
+  .switch {
+    --sw-w:     52px;
+    --sw-h:     30px;
+    --sw-pad:   3px;
+    --sw-thumb: 24px;
+    --sw-lean:  2.5px;
+    --sw-travel: calc(var(--sw-w) - var(--sw-thumb) - var(--sw-pad) * 2);
+    --dir: 1;                       /* flipped in RTL, see below */
+
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px;
+    margin: -4px;                   /* hit area without layout shift */
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    user-select: none;
+    appearance: none;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .switch:focus-visible { outline: none; }
+
+  .switch--sm {
+    --sw-w:     40px;
+    --sw-h:     24px;
+    --sw-thumb: 18px;
+    --sw-lean:  2px;
+    gap: 8px;
+  }
+
+  /* ── track ─────────────────────────────────────────────────────── */
+  .switch__track {
+    position: relative;
+    flex: none;
+    width: var(--sw-w);
+    height: var(--sw-h);
+    border-radius: 999px;
+    background-color: var(--track-off);
+    box-shadow:
+      inset 0 0 0 1px var(--track-off-line),
+      inset 0 1px 2px rgba(0, 0, 0, .45);
+    filter: brightness(1);
+    transition:
+      background-color var(--m-color) var(--e-color),
+      box-shadow       var(--m-color) var(--e-color),
+      filter           var(--m-fade)  var(--e-out);
+  }
+
+  .switch[data-state="on"] .switch__track {
+    background-color: var(--track-on);
+    box-shadow:
+      inset 0 0 0 1px var(--track-on-line),
+      inset 0 1px 2px rgba(0, 0, 0, .22);
+  }
+
+  /* ── thumb: outer layer = position, inner layer = mass ─────────── */
+  .switch__thumb {
+    position: absolute;
+    inset-block-start: var(--sw-pad);
+    inset-inline-start: var(--sw-pad);
+    width: var(--sw-thumb);
+    height: var(--sw-thumb);
+    transform: translateX(0);
+    transition: transform var(--m-move) var(--e-move);
+  }
+
+  .switch[data-state="on"] .switch__thumb {
+    transform: translateX(calc(var(--sw-travel) * var(--dir)));
+  }
+
+  .switch__thumb::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: linear-gradient(180deg, var(--thumb-hi) 0%, var(--thumb-lo) 100%);
+    box-shadow:
+      0 1px 1px rgba(0, 0, 0, .40),
+      0 4px 10px -2px rgba(0, 0, 0, .50);
+    transform: scale(1, 1);
+    transition: transform var(--m-settle) var(--e-settle);
+  }
+
+  /* ── press: the thumb leans toward the side it is about to go ──── */
+  .switch[data-state="off"].is-pressing .switch__thumb::before,
+  .switch[data-state="off"]:active       .switch__thumb::before {
+    transform: translateX(calc(var(--sw-lean) * var(--dir))) scale(1.10, .93);
+    transition-duration: var(--m-tap);
+    transition-timing-function: var(--e-tap);
+  }
+
+  .switch[data-state="on"].is-pressing .switch__thumb::before,
+  .switch[data-state="on"]:active       .switch__thumb::before {
+    transform: translateX(calc(var(--sw-lean) * var(--dir) * -1)) scale(1.10, .93);
+    transition-duration: var(--m-tap);
+    transition-timing-function: var(--e-tap);
+  }
+
+  /* ── focus ring: an iris, not a hard outline ───────────────────── */
+  .switch__track::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+    border-radius: 999px;
+    border: 2px solid var(--ring);
+    opacity: 0;
+    transform: scale(.88);
+    pointer-events: none;
+    transition:
+      opacity   var(--m-fade) var(--e-out),
+      transform var(--m-fade) var(--e-out);
+  }
+
+  .switch:focus-visible .switch__track::after {
+    opacity: .7;
+    transform: scale(1);
+  }
+
+  /* ── state word (visual only — aria-checked carries the truth) ─── */
+  .switch__state {
+    display: inline-block;
+    width: 3.4ch;                   /* no width jitter between On/Off */
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: .01em;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-dim);
+    text-align: left;
+    transition: color var(--m-color) var(--e-color);
+  }
+
+  .switch[data-state="on"] .switch__state { color: var(--track-on); }
+
+  /* ── hover: a breath, no movement ──────────────────────────────── */
+  @media (hover: hover) and (pointer: fine) {
+    .switch:not(:disabled):hover .switch__track { filter: brightness(1.12); }
+  }
+
+  /* ── disabled: still legible, clearly inert ────────────────────── */
+  .switch:disabled { cursor: not-allowed; opacity: .45; }
+
+  /* ── RTL: the whole system mirrors from one variable ───────────── */
+  [dir="rtl"] .switch { --dir: -1; }
+
+  /* ═══════════════════════════════════════════════════════════════════
+     ONE-SHOT ENTRANCE
+     Used by the state word and the hint. Direction is a signed offset,
+     so the same keyframe serves "on rises" and "off falls".
+     ═══════════════════════════════════════════════════════════════════ */
+  @keyframes roll-in {
+    from { opacity: 0; transform: translateY(var(--roll, 6px)); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .is-rolling { animation: roll-in var(--m-fade) var(--e-out) both; }
+
+  /* ═══════════════════════════════════════════════════════════════════
+     REDUCED MOTION
+     Position snaps; colour and opacity — the state signal — remain.
+     ═══════════════════════════════════════════════════════════════════ */
+  @media (prefers-reduced-motion: reduce) {
+    :root { --m-tap: 1ms; --m-move: 1ms; --m-settle: 1ms; }
+
+    .switch .switch__thumb::before { transform: none !important; }
+    .switch__track::after          { transform: none !important; }
+    .is-rolling                    { animation: none !important; }
+  }
+
+  @media (forced-colors: active) {
+    .switch:focus-visible {
+      outline: 2px solid ButtonText;
+      outline-offset: 4px;
+    }
+  }
+</style>
+</head>
+<body>
+
+<main class="panel">
+  <header class="panel__head">
+    <h1 class="panel__title">Motion bench</h1>
+    <p class="panel__sub">A switch is a promise: the state you see is the state you get.</p>
+  </header>
+
+  <div class="rows">
+
+    <!-- 1 · standard, starts off -->
+    <div class="row">
+      <div class="row__meta">
+        <span class="row__label" id="lbl-autosave">Auto-save</span>
+        <p class="row__hint" id="hint-autosave"
+           data-hint-on="Saves every 30 seconds.">Manual saves only.</p>
+      </div>
+      <button class="switch" type="button" role="switch"
+              aria-checked="false" data-state="off"
+              aria-labelledby="lbl-autosave" aria-describedby="hint-autosave">
+        <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+        <span class="switch__state" aria-hidden="true">Off</span>
+      </button>
+    </div>
+
+    <!-- 2 · compact variant, starts on -->
+    <div class="row">
+      <div class="row__meta">
+        <span class="row__label" id="lbl-compact">Compact rows</span>
+        <p class="row__hint" id="hint-compact"
+           data-hint-on="Tighter spacing everywhere."
+           data-hint-off="Comfortable spacing.">Tighter spacing everywhere.</p>
+      </div>
+      <button class="switch switch--sm" type="button" role="switch"
+              aria-checked="true" data-state="on"
+              aria-labelledby="lbl-compact" aria-describedby="hint-compact">
+        <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+        <span class="switch__state" aria-hidden="true">On</span>
+      </button>
+    </div>
+
+    <!-- 3 · disabled, locked on -->
+    <div class="row">
+      <div class="row__meta">
+        <span class="row__label" id="lbl-notify">Desktop notifications</span>
+        <p class="row__hint" id="hint-notify">Managed by your administrator.</p>
+      </div>
+      <button class="switch" type="button" role="switch" disabled
+              aria-checked="true" data-state="on"
+              aria-labelledby="lbl-notify" aria-describedby="hint-notify">
+        <span class="switch__track" aria-hidden="true"><span class="switch__thumb"></span></span>
+        <span class="switch__state" aria-hidden="true">On</span>
+      </button>
+    </div>
+
+  </div>
+
+  <footer class="panel__foot">
+    One token set — <code>--m-tap</code> <code>--m-move</code> <code>--m-settle</code>
+    <code>--m-color</code> <code>--m-fade</code> — drives every transition above.
+  </footer>
+</main>
+
+<script>
+(() => {
+  'use strict';
+
+  /**
+   * Restart a one-shot entrance animation.
+   * The offset is signed: +px = the new text rises into place,
+   * −px = it falls. That single sign is the whole "up = on / down = off"
+   * vocabulary for both the state word and the hint.
+   */
+  function roll(el, offsetPx) {
+    el.style.setProperty('--roll', offsetPx + 'px');
+    el.classList.remove('is-rolling');
+    void el.offsetWidth;              // flush styles so the animation restarts
+    el.classList.add('is-rolling');
+  }
+
+  function setState(btn, on) {
+    btn.setAttribute('aria-checked', String(on));
+    btn.dataset.state = on ? 'on' : 'off';
+
+    const word = btn.querySelector('.switch__state');
+    if (word) {
+      word.textContent = on ? 'On' : 'Off';
+      roll(word, on ? 6 : -6);
+    }
+
+    const hintId = btn.getAttribute('aria-describedby');
+    const hint = hintId && document.getElementById(hintId);
+    if (hint) {
+      hint.textContent = hint.dataset[on ? 'hintOn' : 'hintOff'];
+      roll(hint, on ? 4 : -4);
+    }
+  }
+
+  document.querySelectorAll('.switch').forEach((btn) => {
+
+    // Capture the resting hint copy as the "off" side, unless the
+    // markup already declared both sides explicitly.
+    const hintId = btn.getAttribute('aria-describedby');
+    const hint = hintId && document.getElementById(hintId);
+    if (hint && hint.dataset.hintOff === undefined) {
+      hint.dataset.hintOff = hint.textContent;
+    }
+
+    // Always read the live attribute — never a cached boolean.
+    // This is what makes rapid double-taps converge correctly.
+    btn.addEventListener('click', () => {
+      setState(btn, btn.getAttribute('aria-checked') !== 'true');
+    });
+
+    // ── press feedback ────────────────────────────────────────────
+    const press   = () => { if (!btn.disabled) btn.classList.add('is-pressing'); };
+    const release = () => btn.classList.remove('is-pressing');
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return; // primary button only
+      press();
+    });
+    btn.addEventListener('pointerup',     release);
+    btn.addEventListener('pointercancel', release);
+    btn.addEventListener('pointerleave',  release);            // drag-off cancels
+    btn.addEventListener('keydown', (e) => {
+      if (e.key === ' ' || e.key === 'Enter') press();
+    });
+    btn.addEventListener('keyup', release);
+    btn.addEventListener('blur',  release);                    // key held → blur → no stuck squash
+  });
+})();
+</script>
+</body>
+</html>
